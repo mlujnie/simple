@@ -257,26 +257,31 @@ class TestSkySubtraction(unittest.TestCase):
 
     def test_pixel_noise_sigma_mesh(self):
         # Pixel noise through the sky subtraction and a mask, for a sigma
-        # that changes from cell to cell: the model is exact
-        # (sky_subtracted_white_noise). The cases, with the number of slices
-        # that los_factors keeps and whether the model up to SIMPLE 25add5b,
-        # (1 - D_sky)^2 convolved with the window W sigma, is exact too:
-        # 3d_mask      mask and sigma change from cell to cell: every slice
-        #              is summed.
+        # that changes from cell to cell (sky_subtracted_white_noise). The
+        # cases, with the way the model is computed and whether the model up
+        # to SIMPLE 25add5b, (1 - D_sky)^2 convolved with the window W sigma,
+        # is exact too:
+        # 3d_mask      mask and sigma change from cell to cell: average over
+        #              noise maps.
         # sky_mask     mask = profile along the LOS times a pattern on the
         #              sky, sigma changes from cell to cell and with the
-        #              profile: one slice is summed, with the noise power
-        #              mean over the slices of profile^2 sigma^2.
+        #              profile: average over noise maps.
         # paper        the form of the SIMPLE paper's mock: a sky mask that
         #              is the same in every slice, sigma per sky pixel and
-        #              the same along the LOS: one slice is summed.
+        #              the same along the LOS: average over noise maps.
         # los_mask     mask = a profile along the LOS only, sigma changes
-        #              from cell to cell: only the mean of sigma^2 over each
-        #              slice matters: mean(W^2 sigma^2) (1 - D_sky)^2.
+        #              from cell to cell: mean(W^2 sigma^2) (1 - D_sky)^2.
         # sigma_of_z   3D mask, sigma the same in all cells of each slice:
         #              the convolution, as up to SIMPLE 25add5b.
-        for case, slices, old_is_exact in [("3d_mask", 8, False), ("sky_mask", 1, False), ("paper", 1, False),
-                                           ("los_mask", 1, False), ("sigma_of_z", 8, True)]:
+        # A closed form must equal the exact noise (exact_noise) to rounding.
+        # An average over noise maps is random: its mean over 16 seeds of
+        # 2000 maps each must equal the exact noise in every mode within 6
+        # standard errors of that mean, which must be below 1% of the
+        # largest value (measured: at most 2.4 standard errors of at most
+        # 0.31%).
+        for case, maps, old_is_exact in [("3d_mask", True, False), ("sky_mask", True, False),
+                                         ("paper", True, False), ("los_mask", False, False),
+                                         ("sigma_of_z", False, True)]:
             with self.subTest(case=case):
                 pk = power_model(footprint_radius=72 * u.arcmin)
                 pk.noise_mesh = None
@@ -300,17 +305,29 @@ class TestSkySubtraction(unittest.TestCase):
                 else:
                     pk.obs_mask = los_mask(pk)
                     sigma = 0.05 * profile * np.ones(n)
-                kept_slices = pk.los_factors(pk.obs_mask, sigma**2 * np.ones(n))[0].shape[0]
-                self.assertEqual(kept_slices, slices)
                 V_cell = pk.voxel_volume.to_value(pk.Mpch**3)
                 exact = exact_noise(pk, sigma**2 * V_cell * np.ones(n), lambda unit: unit,
                                     sky_subtraction=True)
-                model = (pk.get_intensity_noise(sigma * pk.mean_intensity, sky_subtraction=True)
-                         - pk.get_intensity_noise(0 * pk.mean_intensity, sky_subtraction=True)
-                         ).to_value(pk.Mpch**3)
-                np.testing.assert_allclose(model, exact, rtol=1e-5, atol=1e-6 * np.max(exact))
+                no_pixel_noise = pk.get_intensity_noise(0 * pk.mean_intensity, sky_subtraction=True)
+
+                def model(n_maps, seed):
+                    pk.noise_maps, pk.noise_maps_seed = n_maps, seed
+                    return (pk.get_intensity_noise(sigma * pk.mean_intensity, sky_subtraction=True)
+                            - no_pixel_noise).to_value(pk.Mpch**3)
+
+                if maps:
+                    models = np.array([model(2000, seed) for seed in range(16)])
+                    mean, error = np.mean(models, axis=0), np.std(models, axis=0, ddof=1) / 4
+                    self.assertLess(np.max(np.abs(mean - exact) / error), 6)
+                    self.assertLess(np.max(error) / np.max(exact), 0.01)
+                    np.testing.assert_array_equal(model(50, 3), model(50, 3))  # the same seed, the same model
+                    self.assertTrue(np.any(model(50, 3) != model(50, 4)))
+                else:
+                    # n_maps = 0: a closed form draws no noise map
+                    np.testing.assert_allclose(model(0, 0), exact, rtol=1e-5, atol=1e-6 * np.max(exact))
                 # the model up to SIMPLE 25add5b is off by more than 3% of the
-                # largest value where sigma changes within a slice (6.2, 4.2, 5.5 and 3.7%)
+                # largest value where sigma changes within a slice (6.2, 4.2,
+                # 5.5 and 3.7%)
                 kept = np.where(pk.removed_modes("intensity"), 0.0, pk.sky_subtraction_factor()**2)
                 old = np.real(pk.convolve_window(kept, pk.obs_mask * sigma * np.sqrt(V_cell)))
                 if old_is_exact:

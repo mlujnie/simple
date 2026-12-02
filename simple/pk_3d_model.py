@@ -126,6 +126,8 @@ class Power_Spectrum_Model(LognormalIntensityMock):
 
         logging.info("Initializing Power_Spectrum_Model instance.")
         self.do_model_shot_noise = do_model_shot_noise
+        # for the pixel noise of the sky-subtracted intensity (sky_subtracted_white_noise)
+        self.noise_maps, self.noise_maps_seed = 100, 0
         self.out_filename = out_filename
 
         self.galaxy_mask = galaxy_mask
@@ -385,41 +387,13 @@ class Power_Spectrum_Model(LognormalIntensityMock):
             2 * np.real(Wa2_hat * np.conj(W_hat)) - a2_perp * np.abs(W_hat)**2, axis=0)
         return np.mean(W**2 * a2) - correction * np.ones(np.shape(self.k_perp))
 
-    def los_factors(self, mask_window_function, noise_power):
-        """
-        The window W and the noise power a^2 (arrays of shape N_mesh) reduced
-        to one slice with the same noise power in sky_subtracted_white_noise,
-        if W is a profile along the LOS times a pattern on the sky (the same
-        pattern in every slice), W = u(x_par) w(x_perp); a^2 can be anything.
-        For a cell y of slice i, the sum over x in sky_subtracted_white_noise
-        runs over slice i only, where W = u_i w, so its absolute value squared
-        is u_i^2 |G_y|^2 with G_y the 2D Fourier transform of w(x) F(x - y),
-        the same in every slice. So
-
-            N = (1 / N_c) sum_i sum_y a^2_i(y) u_i^2 |G_y|^2
-              = (1 / N_perp) sum_y [mean over the slices of u_i^2 a^2_i(y)] |G_y|^2
-
-        (N_perp cells in a slice), which is the sum for the single slice with
-        the mask w and the noise power mean_i(u_i^2 a^2_i). Here w is the
-        mean of W along the LOS and u = mean_perp(W) / mean(W), so that
-        W = u w. Otherwise W and a^2 are returned as they are.
-        """
-        W, a2 = mask_window_function, noise_power
-        if not np.any(W):  # everything masked: no power, from one slice too
-            return W[:1], a2[:1]
-        w = np.mean(W, axis=0, keepdims=True)
-        u = np.mean(W, axis=(1, 2), keepdims=True) / np.mean(W)
-        # W = u w if it factorizes (to 1e-6 of the largest value: W can be float32)
-        if not np.allclose(W, u * w, rtol=0, atol=1e-6 * np.max(np.abs(W))):
-            return W, a2
-        return w, np.mean(u**2 * a2, axis=0, keepdims=True)
-
-    def sky_subtracted_white_noise(self, mask_window_function, noise_power):
+    def sky_subtracted_white_noise(self, mask_window_function, noise_power, n_maps=100, seed=0):
         """
         Power on the k grid of a noise that is white before the mask, with the
         power noise_power (array, in (Mpc/h)^3) in each cell, after the sky
-        subtraction and the multiplication by the window W. Exact for any W
-        and noise_power.
+        subtraction and the multiplication by the window W. Exact where a
+        closed form exists (the two cases below), otherwise the average over
+        n_maps random noise maps drawn from seed, with a random error (below).
 
         Derivation. Sums run over the N_c cells; d~(k) = sum_x d(x) e^{-ik.x}.
         The noise is n(y) = sigma(y) e(y) in units of the mean intensity, with
@@ -440,9 +414,14 @@ class Power_Spectrum_Model(LognormalIntensityMock):
         slice: the sum over x runs over the slice of y only, and its absolute
         value is that of the 2D Fourier transform of W(x) F(x - y) in that
         slice, which does not depend on k_par. So N depends on k_perp only,
-        and is the mean over the slices of the sum over the cells y of a slice.
+        and is the mean over the slices i of
+        N_i = (1 / N_perp) sum_{y in slice i} a^2(y) |...|^2 (N_perp cells in
+        a slice). N_i is the expected power of slice i alone:
+        N_i = <|d~_i(k_perp)|^2> / N_perp, with d~_i the 2D transform of
+        slice i of d for the noise n = a e (the first line above, in one
+        slice).
 
-        Two cases need no sum over the cells:
+        Two cases have a closed form, which is used:
 
         - W is the same in all cells of each slice (for example no mask).
           Then for a cell y of slice i the sum over x is
@@ -457,15 +436,28 @@ class Power_Spectrum_Model(LognormalIntensityMock):
           is (1 - D_sky)^2 convolved with the window W a (convolve_window),
           the model up to SIMPLE 25add5b, which used it for every a.
 
-        Otherwise the sum costs one 2D FFT of the mesh for each cell of a
-        slice. If W is a profile along the LOS times a pattern on the sky,
-        one slice is summed (los_factors), else all slices. Measured for this
-        loop with numpy 1.24.4 on 4 cores (Intel Xeon 2.3 GHz), in two
-        measurements: one slice takes 0.2 s for 64^2 cells and 5.5 to 7.5 min
-        for 311^2 cells (3.4 to 4.7 ms for each of the 96,721 cells); all
-        slices take 9 to 10 s for 64^3 cells and, extrapolated from one
-        slice, 28 to 39 hours for 311^3 cells. The number of FFTs is logged
-        before the loop.
+        Otherwise (a mask and a sigma that both change within a slice) the
+        sum over y would take one 2D FFT of the mesh for each cell of a
+        slice, more than a day for 311^3 cells with a mask that changes along
+        the LOS. The code averages over noise maps instead: for each map it
+        draws e in every cell (numpy's default_rng(seed)), makes
+        d = W (n - T[n]) with n = a e by 2D FFTs of the slices, and takes
+        |d~_i(k_perp)|^2 / N_perp of every slice. The mean over the slices
+        and the maps is an unbiased estimate of N: each slice of each map is
+        one draw whose mean is N_i.
+
+        Random error. |d~_i|^2 of one slice is the squared absolute value of
+        a Gaussian number, so its standard deviation is about its mean, and a
+        mode k_perp has a relative error of about 1 / sqrt(n_maps n_x)
+        (larger if a few slices carry most of the noise). Measured for the
+        same average in simple-jax (P0 of the pure pixel noise in the lowest
+        bin, rms over 12 seeds against the sum over the cells; 64^3 cells,
+        512 Mpc/h, a HETDEX-like mask with weights and a sigma mesh, sky
+        radius 9.96 Mpc/h, 37 bins up to k_N): 0.9 % for 100 maps and 0.5 %
+        for 300. Time of this method (numpy 1.24.4, 4 cores of an Intel Xeon
+        at 2.3 GHz that also ran other jobs): 0.9 s for 100 maps of 64^3
+        cells, 3.8 s for each map of 311^3 cells (6 min for 100). The same
+        seed gives the same result.
         """
         n_x, n_y, n_z = self.N_mesh
         W = np.broadcast_to(np.asarray(mask_window_function, dtype=float), tuple(self.N_mesh))
@@ -475,21 +467,19 @@ class Power_Spectrum_Model(LognormalIntensityMock):
             return np.mean(W**2 * a2) * sky_sq
         if np.all(a2 == a2[:, :1, :1]):  # the convolution with the window W a is exact
             return np.real(self.convolve_window(sky_sq, W * np.sqrt(a2)))
-        W, a2 = self.los_factors(W, a2)
-        logging.info("Sky-subtracted pixel noise: sum over the cells, {} FFTs of {} x {} cells.".format(
-            W.shape[0] * n_y * n_z, n_y, n_z))
-        # 1 - D_sky on numpy's k_perp grid of a slice (as np.fft.rfft2 below), and F(r)
+        logging.info("Sky-subtracted pixel noise: average over {} noise maps.".format(n_maps))
+        # 1 - D_sky on numpy's k_perp grid of a slice (as np.fft.rfft2 below)
         l_y, l_z = self.box_size.to_value(self.Mpch)[1:]
         k_y = 2 * np.pi * np.fft.fftfreq(n_y, d=l_y / n_y)[:, None]
         k_z = 2 * np.pi * np.fft.rfftfreq(n_z, d=l_z / n_z)[None, :]
         factor = 1 - 2 * jinc(np.sqrt(k_y**2 + k_z**2) * self.s_perp_sky)
-        F = np.fft.irfft2(factor, s=(n_y, n_z))
+        rng, a = np.random.default_rng(seed), np.sqrt(a2)
         N = np.zeros((n_y, n_z // 2 + 1))
-        for j in range(n_y):
-            for l in range(n_z):  # the cells y = (j, l) of all slices
-                G = np.fft.rfft2(W * np.roll(F, (j, l), axis=(0, 1)))  # of each slice: W(x) F(x - y)
-                N += np.sum(a2[:, j, l, None, None] * np.abs(G)**2, axis=0)
-        return N / W.size * np.ones(np.shape(self.k_perp))
+        for _ in range(n_maps):
+            n = a * rng.standard_normal((n_x, n_y, n_z))
+            d = W * np.fft.irfft2(np.fft.rfft2(n) * factor, s=(n_y, n_z))  # W (n - T[n]), slice by slice
+            N += np.mean(np.abs(np.fft.rfft2(d))**2, axis=0)  # mean over the slices
+        return N / (n_maps * n_y * n_z) * np.ones(np.shape(self.k_perp))
 
     def get_intensity_noise(self, sigma_noise, sky_subtraction=False):
         """
@@ -515,8 +505,11 @@ class Power_Spectrum_Model(LognormalIntensityMock):
         sky_subtraction_factor() before the mask, which also removes k_perp = 0.
         The Poisson noise is then convolved with the window W a as before
         (a is the same in all cells of a slice). The pixel noise, whose sigma
-        can change from cell to cell, is sky_subtracted_white_noise, which is
-        exact for any sigma.
+        can change from cell to cell, is sky_subtracted_white_noise: exact
+        if the mask or sigma is the same in all cells of each slice, and
+        otherwise an average over self.noise_maps random noise maps drawn
+        from self.noise_maps_seed (100 and 0; they can be changed before the
+        model is computed), with a random error below 1 %.
 
         get_intensity_model uses this method only with
         do_model_shot_noise=False. With do_model_shot_noise=True and sky
@@ -535,7 +528,7 @@ class Power_Spectrum_Model(LognormalIntensityMock):
         a2_pixel = (
             (sigma_noise * self.weight_mesh_im)**2 * self.voxel_volume).to_value(self.Mpch**3)
         if sky_subtraction:
-            pixel = self.sky_subtracted_white_noise(W, a2_pixel)
+            pixel = self.sky_subtracted_white_noise(W, a2_pixel, self.noise_maps, self.noise_maps_seed)
         else:
             pixel = self.white_noise_through_window(W, a2_pixel)
         return (shot + pixel) * self.Mpch**3
