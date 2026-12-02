@@ -509,7 +509,9 @@ class Power_Spectrum_Model(LognormalIntensityMock):
         if the mask or sigma is the same in all cells of each slice, and
         otherwise an average over self.noise_maps random noise maps drawn
         from self.noise_maps_seed (100 and 0; they can be changed before the
-        model is computed), with a random error below 1 %.
+        model is computed), with a random error: an rms of about 1 % of the
+        pixel noise P0 in the lowest k bins for 100 maps of 64 slices, which
+        falls as 1 / sqrt(noise_maps * number of slices).
 
         get_intensity_model uses this method only with
         do_model_shot_noise=False. With do_model_shot_noise=True and sky
