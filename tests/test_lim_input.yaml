@@ -49,7 +49,7 @@ calc_pk_lognormal : True
 luminosity_function : './tests/input/luminosity_function_example.csv'
 #cosmology : 'Planck18'
 cosmology : "./tests/input/example_cosmology.ecsv"
-lnAs : 3.094
+lnAs : 3.094  # ln(10^10 A_s), with A_s at the pivot k = 0.05/Mpc of the Planck 2018 results (Planck Collaboration 2020, A&A 641, A6)
 n_s : 0.9645
 input_pk_filename : "./tests/input/example_pk.dat"
 #    m_nu : [0., 0., 0.06] # quantity-like ['energy', 'mass'] or array-like, optional
