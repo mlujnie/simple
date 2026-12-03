@@ -32,7 +32,7 @@ seed_lognormal : 100
 outfile_prefix : 'mock'
 cosmology : Planck18
 n_s : 0.9645
-lnAs : 3.094
+lnAs : 3.094  # ln(10^10 A_s), with A_s at the pivot k = 0.05/Mpc of the Planck 2018 results (Planck Collaboration 2020, A&A 641, A6)
 RSD : True
 out_dir : "../tmp/mocks/"
 min_flux : 3e-17 * u.erg/u.s/u.cm**2

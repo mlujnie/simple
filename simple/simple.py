@@ -379,7 +379,7 @@ class LognormalIntensityMock(BasicBoxCalculator):
 
     lnAs: float
         Value of :math:`\\mathrm{ln}(10^{10} A_s)` (part of the cosmology), with :math:`A_s` at the pivot
-        :math:`k = 0.05\\,\\mathrm{Mpc}^{-1}`, as Planck quotes it. It sets the amplitude of the power spectrum
+        :math:`k = 0.05\\,\\mathrm{Mpc}^{-1}` of the Planck 2018 results (Planck Collaboration 2020, A&A 641, A6). It sets the amplitude of the power spectrum
         that lognormal_galaxies' compute_pk calculates. The mock is made from that power spectrum only if no
         input_pk_filename is given; input_power_spectrum(k) always returns it.
         (Until November 2026, SIMPLE 1.0.1 up to commit 25add5b, lnAs was taken at

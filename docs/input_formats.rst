@@ -54,7 +54,7 @@ An example dictionary could look like this, where ``luminosity_function`` is a f
               "seed_lognormal" : 100,
               "outfile_prefix" : 'mock',
               "cosmology" : cosmo,
-              "lnAs" : 3.094,
+              "lnAs" : 3.094,  # ln(10^10 A_s), A_s at k = 0.05/Mpc (pivot of the Planck 2018 results)
               "n_s" : 0.9645,
               "RSD" : True,
               "out_dir" : "../tmp/mocks/",
@@ -106,7 +106,7 @@ An example yaml file could look like this, where ``np`` will be interpreted as `
     outfile_prefix : 'mock'
     cosmology : Planck18
     n_s : 0.9645
-    lnAs : 3.094
+    lnAs : 3.094  # ln(10^10 A_s), A_s at k = 0.05/Mpc (pivot of the Planck 2018 results)
     RSD : True
     out_dir : "../tmp/mocks/"
     min_flux : 3e-17 * u.erg/u.s/u.cm**2
@@ -124,7 +124,12 @@ If your input version is a yaml file, the possible options for the ``cosmology``
 If your input is a dictionary, you can also define your astropy cosmology within python and use this cosmology in the dictionary.
 
 You will have to provide a value for the spectral index :math:`n_s` and for :math:`\ln(10^{10}A_s)` separately in the input dictionary or file because they are not part of astropy cosmology.
-:math:`A_s` is the amplitude of the primordial power spectrum at the pivot :math:`k = 0.05\,\mathrm{Mpc}^{-1}`, as Planck quotes it (Planck Collaboration 2020, A&A 641, A6, Sect. 2.1).
+
+.. note::
+   ``lnAs`` is :math:`\ln(10^{10}A_s)` with :math:`A_s` the amplitude of the primordial power spectrum at the pivot :math:`k = 0.05\,\mathrm{Mpc}^{-1}`.
+   This is the pivot of the Planck 2018 results (Planck Collaboration 2020, A&A 641, A6, Sect. 2.1), so a value of :math:`\ln(10^{10}A_s)` from the Planck 2018 tables can be given as it is.
+   SIMPLE converts it to the pivot :math:`k = 0.002\,\mathrm{Mpc}^{-1}` that lognormal_galaxies' ``compute_pk`` uses.
+
 It sets the amplitude of the power spectrum that lognormal_galaxies' ``compute_pk`` calculates from the cosmology. The mock is made from this power spectrum only if you give no ``input_pk_filename``; the method ``input_power_spectrum(k)`` always returns it, also when you give an ``input_pk_filename``.
 
 .. warning::
