@@ -106,6 +106,36 @@ class TestLimitNgal(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "larger than the density"):
                 mock_with_selection(filename)
 
+    def test_mean_before_the_flux_limit_raises(self):
+        # With limit_ngal, min_flux is None until apply_selection_function. Asking
+        # for the mean of the detected galaxies before that must raise, not
+        # return (and cache, in mean_intensity) the mean of all galaxies.
+        input_dict = yaml_file_to_dictionary("./tests/test_lim_input.yaml")
+        del input_dict["min_flux"]
+        input_dict["limit_ngal"] = "{} / u.Mpc**3".format(TARGET)
+        input_dict["galaxy_selection"] = {"intensity": "detected", "n_gal": "detected"}
+        lim = LognormalIntensityMock(input_dict)
+        z = lim.redshift_mesh_axis
+        with self.assertRaisesRegex(RuntimeError, "apply_selection_function"):
+            lim.mean_intensity
+        for selection in ["detected", "undetected"]:
+            for tracer in ["intensity", "n_gal"]:
+                with self.assertRaisesRegex(RuntimeError, "apply_selection_function"):
+                    lim.mean_intensity_per_redshift(z, galaxy_selection=selection, tracer=tracer)
+        # all galaxies need no flux limit
+        all_mean = np.mean(lim.mean_intensity_per_redshift(z, galaxy_selection="all"))
+
+        # after the selection, mean_intensity is that of the detected galaxies:
+        # below the mean of all, and the detected and undetected means add up to it
+        lim.cat = {"flux": np.ones(1) * u.erg / u.s / u.cm**2, "cosmo_redshift": np.array([lim.redshift])}
+        lim.apply_selection_function()
+        detected, undetected = [np.mean(lim.mean_intensity_per_redshift(z, galaxy_selection=selection))
+                                for selection in ["detected", "undetected"]]
+        self.assertEqual(lim.mean_intensity, detected)
+        self.assertLess(detected.value, 0.99 * all_mean.to_value(detected.unit))
+        np.testing.assert_allclose((detected + undetected).to_value(detected.unit),
+                                   all_mean.to_value(detected.unit), rtol=1e-6)
+
     def test_save_and_load_with_limit_ngal_table(self):
         # The flux limit derived from the table must come back from the saved file,
         # because the model uses it for the detected and undetected galaxies.

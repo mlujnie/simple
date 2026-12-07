@@ -3182,6 +3182,11 @@ Plot plt.loglog(Ls, lim.luminosity_function(Ls)) in a reasonable range to check 
         ``[self.Lmin, self.Lmax]`` (clip_luminosity_limit): a flux limit below
         the flux of ``Lmin`` detects all galaxies, one above that of ``Lmax`` none.
 
+        If limit_ngal is given, the flux limit is computed from it in
+        apply_selection_function. Asking for the detected or undetected
+        galaxies before that raises a RuntimeError (until SIMPLE f346248 it
+        returned the mean of all galaxies, which mean_intensity then kept).
+
         If min_flux is a mesh with the same size as N_mesh and use_mesh_means
         is True, it will return the mean of each slice of the intensity/n_gal
         mesh depending on the specified tracer. With use_mesh_means False
@@ -3218,6 +3223,17 @@ Plot plt.loglog(Ls, lim.luminosity_function(Ls)) in a reasonable range to check 
             raise ValueError(
                 "Invalid 'tracer' argument: must be either 'intensity' or 'n_gal'."
             )
+
+        # With limit_ngal, the flux limit min_flux is computed in
+        # apply_selection_function. Before that there is no limit to integrate
+        # from, and the branch for min_flux None below would return the mean of
+        # all galaxies (which the cached mean_intensity would then keep).
+        if (galaxy_selection in ["detected", "undetected"]
+                and self.min_flux is None and self.limit_ngal is not None):
+            raise RuntimeError(
+                "The mean {} of the {} galaxies needs the flux limit, which is computed from "
+                "limit_ngal in apply_selection_function(): call it first (run() does).".format(
+                    tracer, galaxy_selection))
 
         # if min_flux is a 3D array with the same shape as N_mesh,
         # return the mean intensity of the mesh as a function of LOS distance
